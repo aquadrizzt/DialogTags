@@ -30,6 +30,11 @@ LANGUAGE ~Brazilian Portuguese~
          ~br_portuguese~
          ~DialogTags/languages/br_portuguese/setup.tra~
          ~DialogTags/languages/br_portuguese/mod.tra~
+
+LANGUAGE ~Simplified Chinese~
+         ~schinese~
+         ~DialogTags/languages/schinese/setup.tra~
+         ~DialogTags/languages/schinese/mod.tra~
 //------------------
 // ALIGNMENT
 //------------------
