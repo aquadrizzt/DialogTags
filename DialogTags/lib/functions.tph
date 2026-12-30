@@ -81,84 +81,100 @@ DEFINE_PATCH_FUNCTION ADD_DLG_ATTRIBUTE_INFO
             READ_LONG (ofs_triggers + trigger_idx*0x8 + 0x4) trigger_i_length
             READ_ASCII trigger_i_offset trigger_i (trigger_i_length)
 
-            // find any triggers that check protagonist stats, skils or fire resistance
+            // Track the tightest mandatory lower and upper bounds separately.
             PATCH_PHP_EACH stats_map AS name => _ BEGIN
-              SET EVAL ~%name%~ = 0
+              SET EVAL ~has_min_%name%~ = 0
+              SET EVAL ~has_max_%name%~ = 0
+              SET EVAL ~min_%name%~ = 0
+              SET EVAL ~max_%name%~ = 0
             END
-
+            // OR(n) applies to the next n triggers, which are alternatives.
+            // Do not label an individual alternative as a mandatory condition.
+            SET or_remaining = 0
             INNER_PATCH ~%trigger_i%~ BEGIN
-
-              //minimum stat
-              REPLACE_EVALUATE CASE_INSENSITIVE
-                ~\(!?\)CheckStatGT(Protagonist,\([1-9][0-9]*\),\([A-Za-z]*\))~
-                BEGIN
-                  SET isNeg = ~%MATCH1%~ STR_EQ ~!~
-                  PATCH_IF (IS_AN_INT ~%MATCH2%~) BEGIN
-                    PATCH_PHP_EACH stats_map AS name => symbol BEGIN
-                      PATCH_IF (~%MATCH3%~ STR_EQ ~%symbol%~) BEGIN
-                        SET EVAL ~%name%~ = isNeg ? (0 - MATCH2) : MATCH2 + 1
+              REPLACE_EVALUATE CASE_INSENSITIVE ~[^%WNL%]+~ BEGIN
+                SPRINT trigger_line ~%MATCH0%~
+                PATCH_IF (~%trigger_line%~ STRING_MATCHES_REGEXP ~^[ %TAB%]*$~ != 0) BEGIN
+                  SET is_or = 0
+                  INNER_PATCH ~%trigger_line%~ BEGIN
+                    REPLACE_EVALUATE CASE_INSENSITIVE
+                      ~^[ %TAB%]*OR[ %TAB%]*([ %TAB%]*\([0-9]+\)[ %TAB%]*)[ %TAB%]*$~
+                      BEGIN
+                        SET is_or = 1
+                        SET or_remaining = MATCH1
+                      END
+                    ~~
+                  END
+                  PATCH_IF (!is_or) BEGIN
+                    PATCH_IF (or_remaining > 0) BEGIN
+                      SET or_remaining -= 1
+                    END ELSE BEGIN
+                      INNER_PATCH ~%trigger_line%~ BEGIN
+                        REPLACE_EVALUATE CASE_INSENSITIVE
+                          ~^[ %TAB%]*\(!?\)[ %TAB%]*CheckStat\(GT\|LT\)[ %TAB%]*([ %TAB%]*\(Protagonist\|Player1\)[ %TAB%]*,[ %TAB%]*\([0-9]+\)[ %TAB%]*,[ %TAB%]*\([A-Za-z]+\)[ %TAB%]*)[ %TAB%]*$~
+                          BEGIN
+                            SET isNeg = ~%MATCH1%~ STR_EQ ~!~
+                            SET isGT = ~%MATCH2%~ STRING_EQUAL_CASE ~GT~
+                            SET bound = MATCH4
+                            SET lower_bound = (isGT && !isNeg) || (!isGT && isNeg)
+                            PATCH_IF (!isNeg) BEGIN
+                              SET bound += isGT ? 1 : (0 - 1)
+                            END
+                            PATCH_PHP_EACH stats_map AS name => symbol BEGIN
+                              PATCH_IF (~%MATCH5%~ STRING_EQUAL_CASE ~%symbol%~) BEGIN
+                                PATCH_IF (lower_bound) BEGIN
+                                  PATCH_IF (!(EVAL ~has_min_%name%~) || bound > (EVAL ~min_%name%~)) BEGIN
+                                    SET EVAL ~min_%name%~ = bound
+                                    SET EVAL ~has_min_%name%~ = 1
+                                  END
+                                END ELSE BEGIN
+                                  PATCH_IF (!(EVAL ~has_max_%name%~) || bound < (EVAL ~max_%name%~)) BEGIN
+                                    SET EVAL ~max_%name%~ = bound
+                                    SET EVAL ~has_max_%name%~ = 1
+                                  END
+                                END
+                              END
+                            END
+                          END
+                        ~~
                       END
                     END
                   END
                 END
+              END
               ~~
-
-              REPLACE_EVALUATE CASE_INSENSITIVE
-                ~\(!?\)CheckStatGT(Player1,\([1-9][0-9]*\),\([A-Za-z]*\))~
-                BEGIN
-                  SET isNeg = ~%MATCH1%~ STR_EQ ~!~
-                  PATCH_IF (IS_AN_INT ~%MATCH2%~) BEGIN
-                    PATCH_PHP_EACH stats_map AS name => symbol BEGIN
-                      PATCH_IF (~%MATCH3%~ STR_EQ ~%symbol%~) BEGIN
-                        SET EVAL ~%name%~ = isNeg ? (0 - MATCH2) : MATCH2 + 1
-                      END
-                    END
-                  END
-                END
-              ~~
-
-              REPLACE_EVALUATE CASE_INSENSITIVE
-                ~\(!?\)CheckStatLT(Protagonist,\([1-9][0-9]*\),\([A-Za-z]*\))~
-                BEGIN
-                  SET isNeg = ~%MATCH1%~ STR_EQ ~!~
-                  PATCH_IF (IS_AN_INT ~%MATCH2%~) BEGIN
-                    PATCH_PHP_EACH stats_map AS name => symbol BEGIN
-                      PATCH_IF (~%MATCH3%~ STR_EQ ~%symbol%~) BEGIN
-                        SET EVAL ~%name%~ = isNeg ? (MATCH2) : (0 - MATCH2 + 1)
-                      END
-                    END
-                  END
-                END
-                ~~
-
-                REPLACE_EVALUATE CASE_INSENSITIVE
-                ~\(!?\)CheckStatLT(Player1,\([1-9][0-9]*\),\([A-Za-z]*\))~
-                BEGIN
-                  SET isNeg = ~%MATCH1%~ STR_EQ ~!~
-                  PATCH_IF (IS_AN_INT ~%MATCH2%~) BEGIN
-                    PATCH_PHP_EACH stats_map AS name => symbol BEGIN
-                      PATCH_IF (~%MATCH3%~ STR_EQ ~%symbol%~) BEGIN
-                        SET EVAL ~%name%~ = isNeg ? (MATCH2) : (0 - MATCH2 + 1)
-                      END
-                    END
-                  END
-                END
-                ~~
             END
 
-            // collect attributes in array since triggers may contain multiple attribute checks
+            // Collect attributes in the existing display order.
             SET attributes = 0
             PATCH_PHP_EACH strref_map AS name => strref_ofs BEGIN
-              SET value = EVAL ~%name%~
-              PATCH_IF (value != 0) BEGIN
-                SET idx = (value > 0)
-                TEXT_SPRINT cmp $comparison(~%idx%~)
-                SET value = ABS value
-                SET EVAL ~%name%~ = value
-                SET strref = strref_base + strref_ofs
-                SPRINT s (AT ~strref~)
-                TEXT_SPRINT $attributes(~%attributes%~) ~%s%~
-                SET attributes += 1
+              SET has_min = EVAL ~has_min_%name%~
+              SET has_max = EVAL ~has_max_%name%~
+              SET min_value = EVAL ~min_%name%~
+              SET max_value = EVAL ~max_%name%~
+              PATCH_IF (has_min || has_max) BEGIN
+                PATCH_IF (has_min && has_max) BEGIN
+                  SET strref = 2000 + strref_ofs
+                  SPRINT s (AT ~strref~)
+                  PATCH_IF (level = 2) BEGIN
+                    PATCH_IF (min_value = max_value) BEGIN
+                      SPRINT s ~%s% %min_value%~
+                    END ELSE BEGIN
+                      SPRINT s ~%s% %min_value%–%max_value%~
+                    END
+                  END ELSE PATCH_IF (level = 1) BEGIN
+                    SPRINT s ~%s%+/-~
+                  END
+                END ELSE BEGIN
+                  TEXT_SPRINT cmp $comparison(~%has_min%~)
+                  SET EVAL ~%name%~ = has_min ? min_value : max_value
+                  SET strref = strref_base + strref_ofs
+                  SPRINT s (AT ~strref~)
+                END
+                PATCH_IF (!(has_min && has_max && min_value > max_value)) BEGIN
+                  TEXT_SPRINT $attributes(~%attributes%~) ~%s%~
+                  SET attributes += 1
+                END
               END
             END
 
